@@ -26,7 +26,6 @@ if settings.production:
     logger.info("Enabling Sentry in Production")
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
-        send_default_pii=True,
         traces_sample_rate=0.1,
         environment="production",
     )
