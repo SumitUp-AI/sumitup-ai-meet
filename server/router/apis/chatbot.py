@@ -3,7 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from services.ai.rag_retrieval import retrieve_answer, update_summary
-from services.ai.conversational_summary import get_or_create_chat_session, trim_recent_messages, add_exchange, build_memory_context
+from services.ai.conversational_summary import (
+    add_exchange,
+    build_memory_context,
+    get_or_create_chat_session,
+)
 from auth.dependencies import get_current_user
 from models.models import (
     User,
@@ -76,6 +80,7 @@ async def chat_with_meeting(
                 session=session,
                 user_message=payload.query.strip(),
                 assistant_message=answer.strip(),
+                summarize=update_summary,
             )
 
         return JSONResponse(
