@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
 from models.models import (
@@ -8,6 +10,7 @@ from models.models import (
 )
 
 
+logger = logging.getLogger(__name__)
 RECENT_MESSAGE_LIMIT = 4
 
 
@@ -32,6 +35,10 @@ async def get_or_create_chat_session(
 
     return session
 
+def _format_messages(messages: list[ChatMessage]) -> str:
+    return "\n".join(f"{message.role.value}: {message.content}" for message in messages)
+
+
 def build_memory_context(
     session: ChatMessageSession,
 ) -> str:
@@ -44,10 +51,8 @@ def build_memory_context(
         )
 
     if session.messages:
-        recent_conversation = "\n".join(
-            f"{message.role.value}: {message.content}"
-            for message in session.messages
-        )
+        # Bound retrieval even for legacy sessions or a failed summary attempt.
+        recent_conversation = _format_messages(session.messages[-RECENT_MESSAGE_LIMIT:])
 
         parts.append(
             f"Recent Conversation:\n{recent_conversation}"
@@ -62,6 +67,8 @@ async def add_exchange(
     session: ChatMessageSession,
     user_message: str,
     assistant_message: str,
+    *,
+    summarize: Callable[[str, dict[str, str]], Awaitable[str]],
 ):
     session.messages.append(
         ChatMessage(
@@ -77,18 +84,21 @@ async def add_exchange(
         )
     )
 
+    overflow = session.messages[:-RECENT_MESSAGE_LIMIT]
+    if overflow:
+        # Merge the backlog in one call, including any previously deferred turns.
+        history = {"role": "Conversation", "content": _format_messages(overflow)}
+        try:
+            summary = await summarize(session.summary or "", history)
+        except Exception:
+            # Do not log conversation data or drop an otherwise valid answer.
+            summary = None
+
+        if summary and summary.strip():
+            session.summary = summary.strip()
+            session.messages = session.messages[-RECENT_MESSAGE_LIMIT:]
+        else:
+            logger.warning("Chat summary unavailable, retaining messages for retry")
+
     session.updated_at = datetime.now(timezone.utc)
-
-    await session.save()
-
-async def trim_recent_messages(
-    session: ChatMessageSession,
-):
-    if len(session.messages) <= RECENT_MESSAGE_LIMIT:
-        return
-
-    session.messages = session.messages[-RECENT_MESSAGE_LIMIT:]
-
-    session.updated_at = datetime.now(timezone.utc)
-
     await session.save()
